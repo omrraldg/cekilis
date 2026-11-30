@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Canlı Sahne Çekilişi | P2P QR Sistem</title>
+    
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    animation: {
+                        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                        'pop-in': 'popIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards',
+                        'float': 'float 6s ease-in-out infinite',
+                    },
+                    keyframes: {
+                        popIn: {
+                            '0%': { opacity: '0', transform: 'scale(0.5) translateY(15px)' },
+                            '100%': { opacity: '1', transform: 'scale(1) translateY(0)' },
+                        },
+                        float: {
+                            '0%, 100%': { transform: 'translateY(0)' },
+                            '50%': { transform: 'translateY(-10px)' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- PeerJS CDN (Sunucusuz WebRTC P2P İletişim) -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <!-- QRCode.js CDN (QR Kod Üretimi) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Canvas Confetti CDN (Konfeti Kutlama Efekti) -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <!-- Tone.js CDN (Ses Efektleri - Harici Dosya Gerektirmez) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <style>
+        /* Sahne Arka Plan ve Neon Efektleri */
+        body {
+            background-color: #07090e;
+            background-image: 
+                radial-gradient(circle at 15% 15%, rgba(99, 102, 241, 0.18) 0%, transparent 45%),
+                radial-gradient(circle at 85% 85%, rgba(236, 72, 153, 0.15) 0%, transparent 45%),
+                radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.12) 0%, transparent 50%);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        .glass-panel {
+            background: rgba(17, 24, 39, 0.65);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+        }
+
+        .neon-border-indigo {
+            box-shadow: 0 0 25px rgba(99, 102, 241, 0.3), inset 0 0 15px rgba(99, 102, 241, 0.1);
+        }
+
+        .neon-text-glow {
+            text-shadow: 0 0 20px rgba(129, 140, 248, 0.6), 0 0 40px rgba(236, 72, 153, 0.4);
+        }
+
+        /* Özel Kaydırma Çubuğu */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.5);
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(99, 102, 241, 0.4);
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(99, 102, 241, 0.7);
+        }
+
+        /* QR Kod Kutusunu Ortalama */
+        #qrcode img, #qrcode canvas {
+            margin: 0 auto;
+            border-radius: 12px;
+        }
+    </style>
+</head>
+<body class="text-slate-100 antialiased selection:bg-indigo-500 selection:text-white">
+
+    <!-- Bildirim / Toast Mesaj Alanı (alert() yerine kullanılır) -->
+    <div id="toastContainer" class="fixed top-5 right-5 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+    <!-- ===================================================================== -->
+    <!-- 1. BÖLÜM: ORGANİZATÖR / SAHNE EKRANI (Varsayılan Görünüm)             -->
+    <!-- ===================================================================== -->
+    <div id="hostView" class="hidden min-h-screen flex flex-col justify-between p-4 md:p-6 lg:p-8 max-w-[1600px] mx-auto">
+        
+        <!-- Üst Uyarı & Bilgi Çubuğu (file:// veya Bağlantı Durumu İçin) -->
+        <div id="protocolWarning" class="hidden mb-4 bg-amber-500/15 border border-amber-500/40 text-amber-200 px-4 py-3 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-sm">
+            <div class="flex items-center gap-3">
+                <span class="text-xl">⚠️</span>
+                <div>
+                    <strong class="font-semibold text-amber-300">Yerel Dosya (file://) Modu Algılandı:</strong> 
+                    Telefonların QR kodu okutup bağlanabilmesi için bu HTML dosyasını ücretsiz bir statik sunucuya (GitHub Pages, Netlify Drop, Vercel vb.) yüklemelisiniz. Şu an yalnızca yerel test/manuel ekleme yapabilirsiniz.
+                </div>
+            </div>
+            <button onclick="document.getElementById('protocolWarning').classList.add('hidden')" class="text-xs bg-amber-500/20 hover:bg-amber-500/30 px-3 py-1.5 rounded-lg whitespace-nowrap transition">
+                Anladım
+            </button>
+        </div>
+
+        <!-- Üst Başlık & Durum Çubuğu -->
+        <header class="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+                    <svg class="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v13m0-13V6a2 2 0 112 2h-2zm0 0V5.5A2.5 2.5 0 109.5 8H12zm-7 4h14M5 12a2 2 0 110-4h14a2 2 0 110 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-2xl md:text-3xl font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white via-indigo-200 to-pink-200">
+                        Canlı Etkinlik Çekilişi
+                    </h1>
+                    <p class="text-xs md:text-sm text-slate-400">Kameranı aç, QR kodu okut ve adını sahneye gönder!</p>
+                </div>
+            </div>
+
+            <!-- Sağ Üst Kontrol ve Bağlantı Durumu -->
+            <div class="flex flex-wrap items-center gap-3">
+                <!-- Ses Aç/Kapat -->
+                <button id="soundToggleBtn" onclick="toggleSound()" class="glass-panel hover:bg-slate-800/80 text-slate-300 px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center gap-2 transition cursor-pointer" title="Ses Efektlerini Aç/Kapat">
+                    <span id="soundIcon">🔊</span>
+                    <span class="hidden sm:inline" id="soundText">Ses Açık</span>
+                </button>
+
+                <!-- Demo Katılımcı Ekleme Butonu -->
+                <button onclick="addDemoParticipants()" class="glass-panel hover:bg-indigo-500/20 border-indigo-500/30 text-indigo-300 px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center gap-2 transition cursor-pointer">
+                    <span>✨</span>
+                    <span>Demo Katılımcı Ekle</span>
+                </button>
+
+                <!-- P2P Bağlantı Rozeti -->
+                <div id="connectionBadge" class="glass-panel px-4 py-2.5 rounded-xl flex items-center gap-2.5 border border-slate-700/80">
+                    <span id="statusDot" class="w-3 h-3 rounded-full bg-amber-400 animate-ping"></span>
+                    <span id="statusText" class="text-sm font-semibold text-amber-300">Oda Kuruluyor...</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Ana Sahne Grid Yapısı (Sol: QR & Kontroller | Sağ: Canlı Katılımcı Havuzu) -->
+        <main class="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 items-stretch">
+            
+            <!-- SOL PANEL: QR Kod, Oda Bilgisi, Manuel Ekleme ve Başlat Butonu (4 Kolon) -->
+            <section class="lg:col-span-5 xl:col-span-4 flex flex-col gap-5">
+                
+                <!-- QR Kod Kartı -->
+                <div class="glass-panel neon-border-indigo rounded-3xl p-6 flex flex-col items-center text-center relative overflow-hidden">
+                    <div class="absolute -top-24 -right-24 w-48 h-48 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="absolute -bottom-24 -left-24 w-48 h-48 bg-pink-500/20 rounded-full blur-3xl pointer-events-none"></div>
+
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 mb-4">
+                        <span class="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
+                        KATILMAK İÇİN QR KODU OKUTUN
+                    </span>
+
+                    <!-- QR Kod Beyaz Çerçeve -->
+                    <div class="bg-white p-4 rounded-2xl shadow-2xl shadow-indigo-500/20 mb-4 transition-transform duration-300 hover:scale-[1.02]">
+                        <div id="qrcode" class="w-[220px] h-[220px] sm:w-[240px] sm:h-[240px] flex items-center justify-center">
+                            <div class="text-slate-400 text-sm animate-pulse">QR Kod Oluşturuluyor...</div>
+                        </div>
+                    </div>
+
+                    <!-- Oda Kodu ve Link Kopyalama -->
+                    <div class="w-full bg-slate-900/80 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-2">
+                        <div class="text-left overflow-hidden">
+                            <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Oda Kodu</div>
+                            <div id="roomIdDisplay" class="text-sm font-mono font-bold text-indigo-300 truncate">...</div>
+                        </div>
+                        <button onclick="copyJoinLink()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer" title="Katılım Linkini Kopyala">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                            <span>Linki Kopyala</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Manuel Katılımcı Ekleme Kutusu -->
+                <div class="glass-panel rounded-3xl p-5">
+                    <label for="manualNameInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                        Manuel Katılımcı Ekle (Yedek)
+                    </label>
+                    <form onsubmit="handleManualAdd(event)" class="flex gap-2">
+                        <input 
+                            type="text" 
+                            id="manualNameInput" 
+                            placeholder="Ad Soyad yazın..." 
+                            maxlength="40"
+                            class="flex-1 bg-slate-900/90 border border-slate-700/80 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition"
+                        >
+                        <button type="submit" class="bg-slate-800 hover:bg-indigo-600 text-white font-semibold px-4 py-3 rounded-xl text-sm transition cursor-pointer shrink-0">
+                            Ekle
+                        </button>
+                    </form>
+                </div>
+
+                <!-- ÇEKİLİŞİ BAŞLAT ANA BUTONU -->
+                <button 
+                    id="startRaffleBtn" 
+                    onclick="startRaffle()" 
+                    class="w-full py-5 px-6 rounded-3xl font-black text-xl tracking-wide text-white bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:via-purple-500 hover:to-pink-500 shadow-2xl shadow-purple-600/40 transform transition active:scale-95 flex items-center justify-center gap-3 cursor-pointer group"
+                >
+                    <span class="text-2xl group-hover:rotate-12 transition-transform">🎲</span>
+                    <span>ÇEKİLİŞİ BAŞLAT</span>
+                </button>
+
+            </section>
+
+            <!-- SAĞ PANEL: Canlı Katılımcı Havuzu (8 Kolon) -->
+            <section class="lg:col-span-7 xl:col-span-8 glass-panel rounded-3xl p-6 flex flex-col min-h-[450px]">
+                
+                <!-- Havuz Başlık & Sayaç -->
+                <div class="flex flex-wrap items-center justify-between gap-4 pb-4 mb-4 border-b border-slate-800/80">
+                    <div class="flex items-center gap-3">
+                        <h2 class="text-xl font-bold text-white">Katılımcı Havuzu</h2>
+                        <span id="participantCountBadge" class="px-3.5 py-1 rounded-full text-sm font-extrabold bg-gradient-to-r from-indigo-500/20 to-pink-500/20 text-indigo-300 border border-indigo-500/30">
+                            0 Kişi
+                        </span>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <button onclick="clearAllParticipants()" id="clearAllBtn" class="hidden text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 px-3 py-1.5 rounded-lg transition cursor-pointer">
+                            Listeyi Temizle
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Katılımcı Kartları Listesi -->
+                <div id="participantsContainer" class="flex-1 overflow-y-auto pr-1">
+                    <!-- Boş Durum Mesajı -->
+                    <div id="emptyState" class="h-full flex flex-col items-center justify-center text-center py-12 px-4">
+                        <div class="w-20 h-20 rounded-full bg-slate-800/60 border border-slate-700/60 flex items-center justify-center text-4xl mb-4 animate-float">
+                            📱
+                        </div>
+                        <h3 class="text-lg font-bold text-slate-200 mb-1">Henüz Katılımcı Yok</h3>
+                        <p class="text-sm text-slate-400 max-w-md">
+                            Sol taraftaki QR kodu etkinlik ekranına yansıtın. Katılımcılar isimlerini gönderdikçe anında burada belirecek!
+                        </p>
+                    </div>
+
+                    <!-- Dinamik İsim Etiketleri Grid -->
+                    <div id="participantsGrid" class="hidden flex flex-wrap gap-3 content-start"></div>
+                </div>
+
+            </section>
+        </main>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- 2. BÖLÜM: KATILIMCI MOBİL GİRİŞ EKRANI (?room=ODA_ID ile açılır)      -->
+    <!-- ===================================================================== -->
+    <div id="participantView" class="hidden min-h-screen flex flex-col items-center justify-center p-5">
+        <div class="w-full max-w-md glass-panel neon-border-indigo rounded-3xl p-7 sm:p-8 relative overflow-hidden">
+            
+            <!-- Üst Dekoratif Işık -->
+            <div class="absolute -top-20 left-1/2 -translate-x-1/2 w-60 h-40 bg-indigo-500/25 rounded-full blur-3xl pointer-events-none"></div>
+
+            <!-- Başlık -->
+            <div class="text-center mb-7 relative z-10">
+                <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500 to-pink-500 flex items-center justify-center text-3xl shadow-lg shadow-indigo-500/30 mb-4">
+                    🎉
+                </div>
+                <h1 class="text-2xl font-extrabold text-white tracking-tight">Çekilişe Katıl</h1>
+                <p class="text-sm text-slate-400 mt-1">Adını ve soyadını yaz, sahne ekranında yerini al!</p>
+            </div>
+
+            <!-- Bağlantı Durumu Göstergesi (Mobil) -->
+            <div id="mobileConnStatus" class="mb-6 bg-slate-900/80 border border-slate-800 rounded-2xl px-4 py-3 flex items-center justify-center gap-2.5 text-sm">
+                <span id="mobileStatusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping"></span>
+                <span id="mobileStatusText" class="text-amber-300 font-medium">Sahne ekranına bağlanılıyor...</span>
+            </div>
+
+            <!-- Form Alanı -->
+            <form id="joinForm" onsubmit="submitParticipantName(event)" class="space-y-4 relative z-10">
+                <div>
+                    <label for="participantNameInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+                        Adınız ve Soyadınız
+                    </label>
+                    <input 
+                        type="text" 
+                        id="participantNameInput" 
+                        required
+                        minlength="2"
+                        maxlength="40"
+                        placeholder="Örn: Ahmet Yılmaz"
+                        autocomplete="name"
+                        class="w-full bg-slate-900/90 border border-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 rounded-2xl px-4 py-4 text-base text-white placeholder-slate-500 outline-none transition"
+                    >
+                </div>
+
+                <button 
+                    type="submit" 
+                    id="joinSubmitBtn"
+                    disabled
+                    class="w-full py-4 px-6 rounded-2xl font-bold text-base text-white bg-gradient-to-r from-indigo-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 disabled:opacity-50 disabled:cursor-not-allowed shadow-xl shadow-indigo-600/30 transition transform active:scale-95 cursor-pointer"
+                >
+                    Çekilişe Katıl 🚀
+                </button>
+            </form>
+
+            <!-- Başarılı Katılım Ekranı (Gönderim Sonrası Görünür) -->
+            <div id="joinedSuccessBox" class="hidden text-center py-4 space-y-4 relative z-10 animate-pop-in">
+                <div class="w-16 h-16 mx-auto rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center text-3xl">
+                    ✓
+                </div>
+                <div>
+                    <h2 class="text-xl font-bold text-white">Katılımınız Alındı!</h2>
+                    <p class="text-sm text-slate-300 mt-1">
+                        Ekranda isminizi görebilirsiniz:
+                    </p>
+                    <div id="submittedNameBadge" class="mt-3 inline-block px-4 py-2 rounded-xl bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 font-bold text-lg">
+                    </div>
+                </div>
+                <p class="text-xs text-slate-400 pt-2">
+                    Bol şans! Çekiliş başladığında gözünüz ana ekranda olsun.
+                </p>
+
+                <!-- Spam Önleme Bildirimi & Test Sıfırlama Seçeneği -->
+                <div class="pt-4 border-t border-slate-800/80">
+                    <p class="text-[11px] text-slate-500 mb-2">
+                        Aynı cihazdan mükerrer katılım engellenmiştir.
+                    </p>
+                    <button onclick="resetDeviceParticipation()" class="text-xs text-slate-400 hover:text-indigo-300 underline transition cursor-pointer">
+                        Farklı bir kişi adına tekrar giriş yap (Test / Sıfırla)
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- 3. BÖLÜM: ÇEKİLİŞ ANİMASYONU & KAZANAN SAHNE MODALI                   -->
+    <!-- ===================================================================== -->
+    <div id="raffleModal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xl flex flex-col items-center justify-center p-4">
+        
+        <!-- Arka Plan Işık Hüzmesi -->
+        <div class="absolute w-[500px] h-[500px] bg-gradient-to-r from-indigo-600/30 via-purple-600/30 to-pink-600/30 rounded-full blur-3xl animate-pulse pointer-events-none"></div>
+
+        <div class="relative z-10 w-full max-w-3xl text-center space-y-8">
+            
+            <!-- Üst Durum Etiketi -->
+            <div id="raffleStageLabel" class="inline-block px-5 py-2 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-300 font-bold tracking-widest uppercase text-sm animate-bounce">
+                🎰 Şanslı İsim Seçiliyor...
+            </div>
+
+            <!-- Slot Makinesi / İsim Dönüş Kutusu -->
+            <div id="slotContainer" class="glass-panel border-2 border-indigo-500/50 rounded-3xl p-8 sm:p-14 shadow-2xl shadow-indigo-500/30 relative overflow-hidden">
+                <div id="slotNameDisplay" class="text-4xl sm:text-6xl md:text-7xl font-black text-white tracking-tight break-words transition-all duration-75">
+                    HAZIRLANIYOR...
+                </div>
+            </div>
+
+            <!-- Kazanan Açıklandıktan Sonra Çıkan Aksiyon Butonları -->
+            <div id="winnerActions" class="hidden flex flex-wrap items-center justify-center gap-4 pt-4 animate-pop-in">
+                <button onclick="removeWinnerAndClose()" class="px-6 py-4 rounded-2xl font-bold text-base bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/30 transition transform active:scale-95 cursor-pointer flex items-center gap-2">
+                    <span>🗑️</span>
+                    <span>Kazananı Listeden Çıkar & Dön</span>
+                </button>
+                
+                <button onclick="closeRaffleModal()" class="px-6 py-4 rounded-2xl font-bold text-base bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition transform active:scale-95 cursor-pointer">
+                    Listede Tut & Kapat
+                </button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- JAVASCRIPT MANTIĞI (PeerJS P2P, QR, Çekiliş Algoritması, Ses)        -->
+    <!-- ===================================================================== -->
+    <script>
+        // --- GLOBAL DEĞİŞKENLER VE DURUM YÖNETİMİ ---
+        let peer = null;
+        let hostConnection = null;
+        let roomId = null;
+        let participants = []; // { id, name, source: 'qr'|'manual'|'demo', time }
+        let currentWinner = null;
+        let isRaffleRunning = false;
+        let soundEnabled = true;
+        let audioCtxInitialized = false;
+
+        // URL Parametresini Kontrol Et (?room=...)
+        const urlParams = new URLSearchParams(window.location.search);
+        const targetRoomId = urlParams.get('room');
+
+        // Sayfa Yüklendiğinde Modu Belirle (Organizatör mü, Katılımcı mı?)
+        window.addEventListener('DOMContentLoaded', () => {
+            if (targetRoomId) {
+                // Katılımcı (Mobil) Modu
+                initParticipantMode(targetRoomId);
+            } else {
+                // Organizatör (Sahne) Modu
+                initHostMode();
+            }
+        });
+
+        // =====================================================================
+        // BİLDİRİM (TOAST) YARDIMCISI (alert() yerine)
+        // =====================================================================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            
+            const colors = {
+                success: 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200',
+                error: 'bg-rose-950/90 border-rose-500/50 text-rose-200',
+                warning: 'bg-amber-950/90 border-amber-500/50 text-amber-200',
+                info: 'bg-slate-900/90 border-indigo-500/50 text-indigo-200'
+            };
+
+            toast.className = `pointer-events-auto border backdrop-blur-md px-4 py-3 rounded-2xl shadow-xl text-sm font-medium flex items-center justify-between gap-3 animate-pop-in ${colors[type] || colors.info}`;
+            toast.innerHTML = `<span>${escapeHTML(message)}</span>`;
+            
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-10px)';
+                toast.style.transition = 'all 0.3s ease';
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // XSS Koruması için HTML Kaçış Fonksiyonu
+        function escapeHTML(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        // =====================================================================
+        // SES EFEKTLERİ (Tone.js - Harici ses dosyası gerektirmez)
+        // =====================================================================
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            document.getElementById('soundIcon').textContent = soundEnabled ? '🔊' : '🔇';
+            document.getElementById('soundText').textContent = soundEnabled ? 'Ses Açık' : 'Ses Kapalı';
+            if (soundEnabled && !audioCtxInitialized && typeof Tone !== 'undefined') {
+                Tone.start();
+                audioCtxInitialized = true;
+            }
+        }
+
+        function playTickSound(pitch = 440) {
+            if (!soundEnabled || typeof Tone === 'undefined') return;
+            try {
+                if (!audioCtxInitialized) {
+                    Tone.start();
+                    audioCtxInitialized = true;
+                }
+                const synth = new Tone.MembraneSynth({
+                    pitchDecay: 0.01,
+                    octaves: 2,
+                    oscillator: { type: 'sine' },
+                    envelope: { attack: 0.001, decay: 0.08, sustain: 0, release: 0.01 }
+                }).toDestination();
+                synth.volume.value = -12;
+                synth.triggerAttackRelease(pitch, '32n');
+            } catch (e) { /* Ses tarayıcı tarafından engellenirse sessizce devam et */ }
+        }
+
+        function playJoinPopSound() {
+            if (!soundEnabled || typeof Tone === 'undefined') return;
+            try {
+                const synth = new Tone.Synth({
+                    oscillator: { type: 'triangle' },
+                    envelope: { attack: 0.01, decay: 0.15, sustain: 0, release: 0.1 }
+                }).toDestination();
+                synth.volume.value = -14;
+                synth.triggerAttackRelease('C5', '16n');
+                setTimeout(() => synth.triggerAttackRelease('G5', '16n'), 70);
+            } catch (e) {}
+        }
+
+        function playWinnerFanfare() {
+            if (!soundEnabled || typeof Tone === 'undefined') return;
+            try {
+                const synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                synth.volume.value = -8;
+                const now = Tone.now();
+                synth.triggerAttackRelease(['C4', 'E4', 'G4', 'C5'], '8n', now);
+                synth.triggerAttackRelease(['D4', 'F#4', 'A4', 'D5'], '8n', now + 0.15);
+                synth.triggerAttackRelease(['E4', 'G#4', 'B4', 'E5'], '8n', now + 0.30);
+                synth.triggerAttackRelease(['F4', 'A4', 'C5', 'F5'], '2n', now + 0.45);
+            } catch (e) {}
+        }
+
+        // =====================================================================
+        // 1. ORGANİZATÖR (SAHNE) MODU İŞLEMLERİ
+        // =====================================================================
+        function initHostMode() {
+            document.getElementById('hostView').classList.remove('hidden');
+
+            // Dosya yerel diskten (file://) açıldıysa uyarı göster
+            if (window.location.protocol === 'file:') {
+                document.getElementById('protocolWarning').classList.remove('hidden');
+            }
+
+            // Benzersiz, kısa ve okunaklı bir Oda ID oluştur
+            const randomCode = Math.random().toString(36).substring(2, 7).toUpperCase();
+            roomId = `CEKILIS-${randomCode}`;
+            document.getElementById('roomIdDisplay').textContent = roomId;
+
+            // QR Kodu hemen oluştur
+            generateRoomQRCode(roomId);
+
+            // PeerJS Sunucusuz P2P Bağlantısını Başlat
+            setupHostPeer(roomId);
+        }
+
+        function generateRoomQRCode(id) {
+            const qrContainer = document.getElementById('qrcode');
+            qrContainer.innerHTML = '';
+
+            // Mevcut sayfa URL'sine ?room=ODA_ID parametresini ekle
+            const baseUrl = window.location.href.split('?')[0];
+            const joinUrl = `${baseUrl}?room=${encodeURIComponent(id)}`;
+
+            try {
+                new QRCode(qrContainer, {
+                    text: joinUrl,
+                    width: 230,
+                    height: 230,
+                    colorDark: "#0f172a",
+                    colorLight: "#ffffff",
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            } catch (err) {
+                qrContainer.innerHTML = `<div class="text-rose-500 text-xs p-4">QR Kod oluşturulamadı.</div>`;
+            }
+        }
+
+        function setupHostPeer(id) {
+            const statusDot = document.getElementById('statusDot');
+            const statusText = document.getElementById('statusText');
+
+            try {
+                peer = new Peer(id, {
+                    debug: 1
+                });
+
+                peer.on('open', (assignedId) => {
+                    statusDot.className = 'w-3 h-3 rounded-full bg-emerald-400 animate-pulse';
+                    statusText.className = 'text-sm font-semibold text-emerald-300';
+                    statusText.textContent = 'Katılıma Açık (Canlı)';
+                });
+
+                // Katılımcı cihaz bağlandığında
+                peer.on('connection', (conn) => {
+                    conn.on('data', (data) => {
+                        if (data && data.type === 'JOIN' && data.name) {
+                            const added = addParticipant(data.name, 'qr');
+                            // Katılımcıya onay geri bildirimi gönder
+                            conn.send({
+                                type: 'ACK',
+                                success: added,
+                                message: added ? 'Katılımınız alındı!' : 'Bu isim zaten listede mevcut.'
+                            });
+                        }
+                    });
+                });
+
+                peer.on('error', (err) => {
+                    console.error('PeerJS Hatası:', err);
+                    statusDot.className = 'w-3 h-3 rounded-full bg-rose-500';
+                    statusText.className = 'text-sm font-semibold text-rose-300';
+                    statusText.textContent = 'Çevrimdışı / Manuel Mod';
+                    showToast('P2P sunucusuna bağlanılamadı. Manuel veya Demo modunu kullanabilirsiniz.', 'warning');
+                });
+
+                peer.on('disconnected', () => {
+                    statusDot.className = 'w-3 h-3 rounded-full bg-amber-400';
+                    statusText.className = 'text-sm font-semibold text-amber-300';
+                    statusText.textContent = 'Yeniden Bağlanılıyor...';
+                    peer.reconnect();
+                });
+
+            } catch (e) {
+                statusDot.className = 'w-3 h-3 rounded-full bg-rose-500';
+                statusText.className = 'text-sm font-semibold text-rose-300';
+                statusText.textContent = 'Bağlantı Hatası';
+            }
+        }
+
+        // Katılımcı Ekleme (QR, Manuel veya Demo)
+        function addParticipant(rawName, source = 'manual') {
+            const cleanName = rawName.trim().replace(/\s+/g, ' ');
+            if (cleanName.length < 2) return false;
+
+            // Aynı ismin birebir tekrar eklenmesini önle (Büyük/küçük harf duyarsız)
+            const exists = participants.some(p => p.name.toLocaleLowerCase('tr-TR') === cleanName.toLocaleLowerCase('tr-TR'));
+            if (exists) {
+                if (source === 'manual') {
+                    showToast(`"${cleanName}" zaten katılımcı listesinde var!`, 'warning');
+                }
+                return false;
+            }
+
+            const newParticipant = {
+                id: 'p_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+                name: cleanName,
+                source: source
+            };
+
+            participants.unshift(newParticipant); // En yeni katılımcı en üstte görünsün
+            renderParticipants();
+            
+            if (source === 'qr') {
+                playJoinPopSound();
+                showToast(`🎉 ${cleanName} çekilişe katıldı!`, 'success');
+            }
+            return true;
+        }
+
+        function handleManualAdd(e) {
+            e.preventDefault();
+            const input = document.getElementById('manualNameInput');
+            if (addParticipant(input.value, 'manual')) {
+                input.value = '';
+                playJoinPopSound();
+            }
+            input.focus();
+        }
+
+        function removeParticipant(id) {
+            participants = participants.filter(p => p.id !== id);
+            renderParticipants();
+        }
+
+        function clearAllParticipants() {
+            participants = [];
+            renderParticipants();
+            showToast('Katılımcı listesi temizlendi.', 'info');
+        }
+
+        // Demo Katılımcı Ekleme (Test ve Acil Durumlar İçin)
+        function addDemoParticipants() {
+            const demoNames = [
+                'Elif Yılmaz', 'Kerem Demir', 'Zeynep Kaya', 'Mert Öztürk',
+                'Selin Arslan', 'Caner Aydın', 'Defne Şahin', 'Burak Yıldız',
+                'İrem Çelik', 'Emre Koç', 'Melis Kurt', 'Tolga Özkan',
+                'Buse Erdoğan', 'Onur Aksoy', 'Ceren Polat', 'Kaan Korkmaz'
+            ];
+            let addedCount = 0;
+            demoNames.forEach(name => {
+                if (addParticipant(name, 'demo')) addedCount++;
+            });
+            if (addedCount > 0) {
+                playJoinPopSound();
+                showToast(`${addedCount} demo katılımcı havuza eklendi!`, 'success');
+            } else {
+                showToast('Tüm demo katılımcılar zaten listede.', 'info');
+            }
+        }
+
+        // Katılımcı Havuzunu Ekrana Çiz
+        function renderParticipants() {
+            const grid = document.getElementById('participantsGrid');
+            const emptyState = document.getElementById('emptyState');
+            const countBadge = document.getElementById('participantCountBadge');
+            const clearBtn = document.getElementById('clearAllBtn');
+
+            countBadge.textContent = `${participants.length} Kişi`;
+
+            if (participants.length === 0) {
+                emptyState.classList.remove('hidden');
+                grid.classList.add('hidden');
+                clearBtn.classList.add('hidden');
+                grid.innerHTML = '';
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            grid.classList.remove('hidden');
+            clearBtn.classList.remove('hidden');
+
+            // Renk paleti (Kartlara canlılık katmak için)
+            const tagStyles = [
+                'from-indigo-500/20 to-blue-500/10 border-indigo-500/30 text-indigo-100',
+                'from-purple-500/20 to-pink-500/10 border-purple-500/30 text-purple-100',
+                'from-emerald-500/20 to-teal-500/10 border-emerald-500/30 text-emerald-100',
+                'from-amber-500/20 to-orange-500/10 border-amber-500/30 text-amber-100',
+                'from-cyan-500/20 to-sky-500/10 border-cyan-500/30 text-cyan-100'
+            ];
+
+            grid.innerHTML = participants.map((p, idx) => {
+                const styleClass = tagStyles[idx % tagStyles.length];
+                const badgeIcon = p.source === 'qr' ? '📱' : (p.source === 'demo' ? '✨' : '⌨️');
+                return `
+                    <div class="animate-pop-in bg-gradient-to-r ${styleClass} border px-4 py-2.5 rounded-2xl flex items-center gap-2.5 shadow-md group hover:scale-[1.03] transition-transform">
+                        <span class="text-xs opacity-80" title="${p.source === 'qr' ? 'QR ile katıldı' : 'Manuel eklendi'}">${badgeIcon}</span>
+                        <span class="font-semibold text-sm sm:text-base tracking-wide">${escapeHTML(p.name)}</span>
+                        <button 
+                            onclick="removeParticipant('${p.id}')" 
+                            class="ml-1 w-6 h-6 rounded-full bg-black/20 hover:bg-rose-500 text-slate-300 hover:text-white flex items-center justify-center text-xs transition cursor-pointer"
+                            title="Katılımcıyı Sil"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function copyJoinLink() {
+            const baseUrl = window.location.href.split('?')[0];
+            const joinUrl = `${baseUrl}?room=${encodeURIComponent(roomId)}`;
+            
+            const tempInput = document.createElement('input');
+            tempInput.value = joinUrl;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            try {
+                document.execCommand('copy');
+                showToast('Katılım bağlantısı panoya kopyalandı!', 'success');
+            } catch (err) {
+                showToast('Bağlantı kopyalanamadı.', 'error');
+            }
+            document.body.removeChild(tempInput);
+        }
+
+        // =====================================================================
+        // 2. ÇEKİLİŞ ANİMASYONU VE KAZANAN SEÇİMİ
+        // =====================================================================
+        function startRaffle() {
+            if (isRaffleRunning) return;
+
+            if (participants.length < 2) {
+                showToast('Çekiliş başlatmak için en az 2 katılımcı olmalıdır!', 'warning');
+                return;
+            }
+
+            isRaffleRunning = true;
+            currentWinner = null;
+
+            // Ses bağlamını kullanıcı tıklamasıyla başlat
+            if (soundEnabled && !audioCtxInitialized && typeof Tone !== 'undefined') {
+                Tone.start();
+                audioCtxInitialized = true;
+            }
+
+            const modal = document.getElementById('raffleModal');
+            const stageLabel = document.getElementById('raffleStageLabel');
+            const slotDisplay = document.getElementById('slotNameDisplay');
+            const slotContainer = document.getElementById('slotContainer');
+            const winnerActions = document.getElementById('winnerActions');
+
+            // Modalı Sıfırla ve Göster
+            modal.classList.remove('hidden');
+            winnerActions.classList.add('hidden');
+            stageLabel.textContent = '🎰 ŞANSLI İSİM SEÇİLİYOR...';
+            stageLabel.className = 'inline-block px-5 py-2 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-300 font-bold tracking-widest uppercase text-sm animate-bounce';
+            slotContainer.className = 'glass-panel border-2 border-indigo-500/50 rounded-3xl p-8 sm:p-14 shadow-2xl shadow-indigo-500/30 relative overflow-hidden';
+            slotDisplay.className = 'text-4xl sm:text-6xl md:text-7xl font-black text-white tracking-tight break-words';
+
+            // Kazananı kriptografik veya yüksek rastgelelikle önceden belirle
+            const winnerIndex = Math.floor(Math.random() * participants.length);
+            const chosenWinner = participants[winnerIndex];
+
+            // Hızlanıp Yavaşlayan Slot Makinesi Döngüsü
+            let step = 0;
+            const totalSteps = 45; // Toplam değişim sayısı
+            let currentDelay = 45; // Başlangıç hızı (ms)
+
+            function spinStep() {
+                step++;
+                
+                if (step < totalSteps) {
+                    // Rastgele bir isim göster (üst üste aynı isim gelmesin)
+                    let randomCandidate = participants[Math.floor(Math.random() * participants.length)];
+                    if (participants.length > 1 && randomCandidate.name === slotDisplay.textContent) {
+                        randomCandidate = participants[(participants.indexOf(randomCandidate) + 1) % participants.length];
+                    }
+                    
+                    slotDisplay.textContent = randomCandidate.name;
+                    
+                    // Sona yaklaştıkça perdeyi yükselt ve süreyi uzat (gerilim efekti)
+                    const progress = step / totalSteps;
+                    playTickSound(300 + (progress * 400));
+
+                    if (progress > 0.6) currentDelay += 18;
+                    if (progress > 0.85) currentDelay += 45;
+
+                    setTimeout(spinStep, currentDelay);
+                } else {
+                    // KAZANAN AÇIKLANIYOR!
+                    announceWinner(chosenWinner);
+                }
+            }
+
+            spinStep();
+        }
+
+        function announceWinner(winner) {
+            currentWinner = winner;
+            isRaffleRunning = false;
+
+            const stageLabel = document.getElementById('raffleStageLabel');
+            const slotDisplay = document.getElementById('slotNameDisplay');
+            const slotContainer = document.getElementById('slotContainer');
+            const winnerActions = document.getElementById('winnerActions');
+
+            stageLabel.textContent = '🏆 TEBRİKLER! ÇEKİLİŞ KAZANANI 🏆';
+            stageLabel.className = 'inline-block px-6 py-2.5 rounded-full bg-amber-500/20 border border-amber-400/60 text-amber-300 font-extrabold tracking-widest uppercase text-sm sm:text-base';
+
+            slotContainer.className = 'glass-panel border-2 border-amber-400/80 rounded-3xl p-10 sm:p-16 shadow-[0_0_60px_rgba(251,191,36,0.4)] relative overflow-hidden transform scale-105 transition-all duration-500';
+            slotDisplay.className = 'text-4xl sm:text-6xl md:text-7xl font-black bg-clip-text text-transparent bg-gradient-to-r from-amber-200 via-yellow-300 to-pink-300 neon-text-glow tracking-tight break-words animate-pop-in';
+            slotDisplay.textContent = winner.name;
+
+            winnerActions.classList.remove('hidden');
+
+            // Kutlama Sesi ve Konfeti Patlaması
+            playWinnerFanfare();
+            fireConfettiCelebration();
+        }
+
+        function fireConfettiCelebration() {
+            if (typeof confetti === 'undefined') return;
+            
+            const duration = 3500;
+            const end = Date.now() + duration;
+
+            (function frame() {
+                confetti({
+                    particleCount: 6,
+                    angle: 60,
+                    spread: 65,
+                    origin: { x: 0, y: 0.65 },
+                    colors: ['#6366f1', '#ec4899', '#fbbf24', '#10b981']
+                });
+                confetti({
+                    particleCount: 6,
+                    angle: 120,
+                    spread: 65,
+                    origin: { x: 1, y: 0.65 },
+                    colors: ['#6366f1', '#ec4899', '#fbbf24', '#10b981']
+                });
+
+                if (Date.now() < end) {
+                    requestAnimationFrame(frame);
+                }
+            }());
+        }
+
+        function removeWinnerAndClose() {
+            if (currentWinner) {
+                removeParticipant(currentWinner.id);
+                showToast(`${currentWinner.name} listeden çıkarıldı. Yeni çekilişe hazır!`, 'info');
+            }
+            closeRaffleModal();
+        }
+
+        function closeRaffleModal() {
+            document.getElementById('raffleModal').classList.add('hidden');
+            currentWinner = null;
+        }
+
+        // =====================================================================
+        // 3. KATILIMCI (MOBİL) MODU İŞLEMLERİ (?room=ODA_ID)
+        // =====================================================================
+        function initParticipantMode(targetRoom) {
+            document.getElementById('participantView').classList.remove('hidden');
+
+            // Daha önce bu odaya bu cihazdan katılım yapılmış mı kontrol et (Spam Koruması)
+            const storageKey = `cekilis_joined_${targetRoom}`;
+            const savedName = localStorage.getItem(storageKey);
+
+            if (savedName) {
+                showParticipantSuccessState(savedName);
+                document.getElementById('mobileConnStatus').classList.add('hidden');
+                return;
+            }
+
+            // PeerJS İstemci Bağlantısını Kur
+            connectToHostRoom(targetRoom);
+        }
+
+        function connectToHostRoom(targetRoom) {
+            const dot = document.getElementById('mobileStatusDot');
+            const text = document.getElementById('mobileStatusText');
+            const submitBtn = document.getElementById('joinSubmitBtn');
+
+            try {
+                peer = new Peer();
+
+                peer.on('open', () => {
+                    hostConnection = peer.connect(targetRoom, { reliable: true });
+
+                    hostConnection.on('open', () => {
+                        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                        text.className = 'text-emerald-300 font-semibold';
+                        text.textContent = 'Sahne ekranına bağlandı! Adınızı girebilirsiniz.';
+                        submitBtn.disabled = false;
+                    });
+
+                    // Organizatör ekranından onay mesajı geldiğinde
+                    hostConnection.on('data', (data) => {
+                        if (data && data.type === 'ACK') {
+                            const inputVal = document.getElementById('participantNameInput').value.trim();
+                            if (data.success) {
+                                localStorage.setItem(`cekilis_joined_${targetRoom}`, inputVal);
+                                showParticipantSuccessState(inputVal);
+                            } else {
+                                showToast(data.message || 'Bu isim zaten listede var.', 'warning');
+                                submitBtn.disabled = false;
+                                submitBtn.textContent = 'Çekilişe Katıl 🚀';
+                            }
+                        }
+                    });
+
+                    hostConnection.on('error', () => {
+                        dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+                        text.className = 'text-rose-300 font-medium';
+                        text.textContent = 'Bağlantı hatası! QR kodu tekrar okutun.';
+                    });
+                });
+
+                peer.on('error', (err) => {
+                    dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+                    text.className = 'text-rose-300 font-medium';
+                    text.textContent = 'Oda bulunamadı veya çekiliş sona ermiş.';
+                });
+
+            } catch (e) {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+                text.textContent = 'Tarayıcı bağlantıyı desteklemiyor.';
+            }
+        }
+
+        function submitParticipantName(e) {
+            e.preventDefault();
+            const input = document.getElementById('participantNameInput');
+            const submitBtn = document.getElementById('joinSubmitBtn');
+            const fullName = input.value.trim().replace(/\s+/g, ' ');
+
+            if (fullName.length < 2) {
+                showToast('Lütfen geçerli bir Ad Soyad girin.', 'warning');
+                return;
+            }
+
+            if (!hostConnection || !hostConnection.open) {
+                showToast('Sahne ekranıyla bağlantı kurulamadı. Sayfayı yenileyin.', 'error');
+                return;
+            }
+
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Gönderiliyor...';
+
+            // Veriyi P2P üzerinden doğrudan sahne ekranına gönder
+            hostConnection.send({
+                type: 'JOIN',
+                name: fullName
+            });
+
+            // Bağlantı gecikmesine karşı yedek zamanlayıcı
+            setTimeout(() => {
+                if (!document.getElementById('joinedSuccessBox').classList.contains('hidden')) return;
+                localStorage.setItem(`cekilis_joined_${targetRoomId}`, fullName);
+                showParticipantSuccessState(fullName);
+            }, 1500);
+        }
+
+        function showParticipantSuccessState(name) {
+            document.getElementById('joinForm').classList.add('hidden');
+            document.getElementById('mobileConnStatus').classList.add('hidden');
+            document.getElementById('submittedNameBadge').textContent = name;
+            document.getElementById('joinedSuccessBox').classList.remove('hidden');
+        }
+
+        function resetDeviceParticipation() {
+            if (targetRoomId) {
+                localStorage.removeItem(`cekilis_joined_${targetRoomId}`);
+                window.location.reload();
+            }
+        }
+    </script>
+</body>
+</html>
